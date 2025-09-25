@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <title>Tool Dự Đoán Tài Xỉu</title>
+  <style>
+    body {
+      font-family: "Segoe UI", Arial, sans-serif;
+      background: #f4faff;
+      color: #333;
+      margin: 0;
+      padding: 40px;
+      text-align: center;
+    }
+    h1 {
+      color: #0066cc;
+      margin-bottom: 20px;
+    }
+    select, input {
+      padding: 10px;
+      margin: 10px;
+      font-size: 16px;
+      border: 2px solid #0066cc;
+      border-radius: 6px;
+      outline: none;
+    }
+    button {
+      padding: 10px 20px;
+      font-size: 16px;
+      background: #0066cc;
+      color: #fff;
+      border: none;
+      border-radius: 6px;
+      cursor: pointer;
+    }
+    button:hover {
+      background: #004d99;
+    }
+    table {
+      width: 90%;
+      max-width: 800px;
+      margin: 30px auto;
+      border-collapse: collapse;
+      background: #fff;
+      box-shadow: 0 3px 8px rgba(0,0,0,0.1);
+      border-radius: 10px;
+      overflow: hidden;
+    }
+    th, td {
+      padding: 12px;
+      text-align: center;
+      border-bottom: 1px solid #eaeaea;
+    }
+    th {
+      background: #0066cc;
+      color: #fff;
+    }
+    tr:hover { background: #f0f8ff; }
+    .tai { color: green; font-weight: bold; }
+    .xiu { color: red; font-weight: bold; }
+    .summary {
+      margin-top: 25px;
+      font-size: 20px;
+      font-weight: bold;
+    }
+    .history {
+      max-width: 800px;
+      margin: 10px auto;
+      text-align: left;
+      font-family: monospace;
+      background: #fff;
+      padding: 12px;
+      border-radius: 8px;
+      box-shadow: 0 3px 8px rgba(0,0,0,0.06);
+    }
+  </style>
+</head>
+<body>
+  <h1>Tool Dự Đoán Tài Xỉu</h1>
+
+  <label for="gameSelect">Chọn game:</label>
+  <select id="gameSelect" onchange="toggleInput()">
+    <option value="">-- Chọn --</option>
+    <option value="sunwin">Sunwin</option>
+    <option value="b52">B52 / HIT.CLUB</option>
+  </select>
+
+  <div id="inputArea"></div>
+  <button onclick="analyze()">Phân tích</button>
+
+  <div id="result"></div>
+
+  <div id="history" class="history" style="display:none">
+    <strong>Lịch sử (10 gần nhất):</strong>
+    <div id="historyList"></div>
+    <div style="margin-top:8px"><button onclick="clearHistory()">Xóa lịch sử</button> <button onclick="exportHistory()">Xuất JSON</button></div>
+  </div>
+
+  <script>
+    const LS_KEY = 'sunwin_b52_history_v1';
+
+    function toggleInput(){
+      const game=document.getElementById("gameSelect").value;
+      const area=document.getElementById("inputArea");
+      let html="";
+      if(game==="sunwin"){
+        html='<input type="text" id="sunwinInput" placeholder="Nhập 7-9 chữ số phiên Sunwin...">';
+      }else if(game==="b52"){
+        html='<input type="text" id="b52Input" placeholder="Nhập mã MD5 (32 ký tự hex)...">';
+      }
+      area.innerHTML=html;
+      document.getElementById("result").innerHTML="";
+    }
+
+    // === Sunwin: Fold Mod 16 -> 3-18 ===
+    function method_AI_FM(numStr){
+      try{
+        const big=BigInt(numStr);
+        const v=Number(big % 16n)+3;
+        return {name:"AI FM (Fold Mod 16→3-18)", value:v, result:(v>=11?"Tài":"Xỉu")};
+      }catch(e){
+        return {name:"AI FM (error)", value:"invalid", result:"Error"};
+      }
+    }
+
+    // === B52/HIT.CLUB ===
+    function method_AI_Parity(md5){
+      // sum nibbles (hex digits interpreted as hex)
+      const arr = md5.split('');
+      let sum = 0;
+      for(const ch of arr){ sum += parseInt(ch,16); }
+      return {name:"AI Parity", value:sum, result:(sum%2?"Tài":"Xỉu")};
+    }
+    function method_OddEven_Hex(md5){
+      let oddCount=(md5.match(/[13579bdf]/g)||[]).length;
+      let evenCount=32-oddCount;
+      return {name:"Odd/Even Hex Count", value:`Odd:${oddCount}, Even:${evenCount}`, result:(oddCount>evenCount?"Tài":"Xỉu")};
+    }
+
+    // history helpers
+    function loadHistory(){ try{ return JSON.parse(localStorage.getItem(LS_KEY) || '[]'); }catch(e){ return []; } }
+    function saveHistory(arr){ localStorage.setItem(LS_KEY, JSON.stringify(arr.slice(0,10))); renderHistory(); }
+    function addHistory(item){
+      const arr = loadHistory();
+      arr.unshift(item);
+      while(arr.length>10) arr.pop();
+      saveHistory(arr);
+    }
+    function renderHistory(){
+      const arr = loadHistory();
+      const section = document.getElementById('history');
+      const list = document.getElementById('historyList');
+      if(arr.length===0){ section.style.display='none'; return; }
+      section.style.display='block';
+      list.innerHTML='';
+      arr.forEach((it,i)=>{
+        list.innerHTML += `<div>#${i+1} [${it.game}] ${it.input} → ${it.result} • ${new Date(it.ts).toLocaleString()}<br><small>${it.details}</small></div><hr>`;
+      });
+    }
+    function clearHistory(){ if(confirm('Xóa lịch sử?')){ localStorage.removeItem(LS_KEY); renderHistory(); } }
+    function exportHistory(){
+      const data = JSON.stringify(loadHistory(),null,2);
+      const blob = new Blob([data],{type:'application/json'});
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a'); a.href=url; a.download='sunwin_b52_history.json'; a.click();
+      URL.revokeObjectURL(url);
+    }
+
+    // === MAIN ===
+    function analyze(){
+      const game=document.getElementById("gameSelect").value;
+      let output=document.getElementById("result");
+      if(!game){output.innerHTML="<p style='color:red'>Vui lòng chọn game!</p>";return;}
+
+      let methods=[];
+      let input="";
+      if(game==="sunwin"){
+        input=document.getElementById("sunwinInput").value.trim();
+        if(!/^[0-9]{7,9}$/.test(input)){
+          output.innerHTML="<p style='color:red'>Chuỗi Sunwin không hợp lệ (7-9 chữ số)!</p>";return;
+        }
+        methods.push(method_AI_FM(input));
+      }else if(game==="b52"){
+        input=document.getElementById("b52Input").value.trim().toLowerCase();
+        if(!/^[0-9a-f]{32}$/.test(input)){
+          output.innerHTML="<p style='color:red'>Mã MD5 không hợp lệ!</p>";return;
+        }
+        methods.push(method_AI_Parity(input));
+        methods.push(method_OddEven_Hex(input));
+      }
+
+      // Render kết quả
+      let html="<table><tr><th>Phương pháp</th><th>Phân tích</th><th>Kết quả</th></tr>";
+      let countTai=0,countXiu=0;
+      let detailsArr = [];
+      for(const r of methods){
+        if(r.result==="Tài") countTai++;
+        else if(r.result==="Xỉu") countXiu++;
+        html+=`<tr><td>${r.name}</td><td>${r.value}</td><td class="${r.result==='Tài'?'tai':'xiu'}">${r.result}</td></tr>`;
+        detailsArr.push(`${r.name}:${r.value}->${r.result}`);
+      }
+      html+="</table>";
+      let final=countTai>countXiu?"TÀI":(countXiu>countTai?"XỈU":"HÒA");
+      html+=`<div class="summary">👉 Kết luận: <span class="${final==='TÀI'?'tai':'xiu'}">${final}</span></div>`;
+      output.innerHTML=html;
+
+      // save history
+      addHistory({ game, input, result: final, details: detailsArr.join(' | '), ts: new Date().toISOString() });
+    }
+
+    // init
+    renderHistory();
+  </script>
+</body>
+</html>
